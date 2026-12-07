@@ -1,0 +1,43 @@
+name: publish
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: publish
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - id: run
+        run: python publish.py
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      - name: Commit queue.json
+        if: steps.run.outputs.changed == 'true'
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: |
+          git config user.name "ig-queue bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git add queue.json
+            git commit -m "posted ${{ steps.run.outputs.ids }}" || exit 0
+            if git pull --rebase && git push; then exit 0; fi
+            # the PC changed queue.json meanwhile: take theirs and re-run (safe: PUBLISHED containers are never re-published)
+            git rebase --abort 2>/dev/null || true
+            git fetch origin && git reset --hard origin/${GITHUB_REF_NAME}
+            python publish.py
+          done
+          exit 1
